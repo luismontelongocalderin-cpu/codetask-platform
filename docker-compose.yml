@@ -1,0 +1,152 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-codetask}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-codetask}
+      POSTGRES_DB: ${POSTGRES_DB:-codetask}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-codetask} -d ${POSTGRES_DB:-codetask}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - codetask_net
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - codetask_net
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${STORAGE_ACCESS_KEY:-codetaskminio}
+      MINIO_ROOT_PASSWORD: ${STORAGE_SECRET_KEY:-codetaskminiosecret}
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - codetask_net
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 ${STORAGE_ACCESS_KEY:-codetaskminio} ${STORAGE_SECRET_KEY:-codetaskminiosecret};
+      mc mb --ignore-existing local/${STORAGE_BUCKET:-codetask-uploads};
+      mc anonymous set none local/${STORAGE_BUCKET:-codetask-uploads};
+      exit 0;
+      "
+    networks:
+      - codetask_net
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-codetask}:${POSTGRES_PASSWORD:-codetask}@postgres:5432/${POSTGRES_DB:-codetask}?schema=public
+      REDIS_URL: redis://redis:6379
+      STORAGE_ENDPOINT: ${STORAGE_ENDPOINT:-http://minio:9000}
+      STORAGE_BUCKET: ${STORAGE_BUCKET:-codetask-uploads}
+      STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:-codetaskminio}
+      STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:-codetaskminiosecret}
+      STORAGE_FORCE_PATH_STYLE: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    ports:
+      - "${API_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+    networks:
+      - codetask_net
+
+  worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.worker
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-codetask}:${POSTGRES_PASSWORD:-codetask}@postgres:5432/${POSTGRES_DB:-codetask}?schema=public
+      REDIS_URL: redis://redis:6379
+      STORAGE_ENDPOINT: ${STORAGE_ENDPOINT:-http://minio:9000}
+      STORAGE_BUCKET: ${STORAGE_BUCKET:-codetask-uploads}
+      STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:-codetaskminio}
+      STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:-codetaskminiosecret}
+      STORAGE_FORCE_PATH_STYLE: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    networks:
+      - codetask_net
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - codetask_net
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:
+
+networks:
+  codetask_net:
+    driver: bridge

@@ -1,0 +1,36 @@
+{
+  "name": "codetask-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CodeTask — Plataforma automatizada mobile-first de resolución de ejercicios mediante fotografías, Gemini, GitHub App y Telegram",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev --workspace=@codetask/api",
+    "dev:worker": "npm run dev --workspace=@codetask/worker",
+    "dev:web": "npm run dev --workspace=@codetask/web",
+    "build": "npm run build --workspace=@codetask/shared && npm run build --workspace=@codetask/core && npm run build --workspace=@codetask/api && npm run build --workspace=@codetask/worker && npm run build --workspace=@codetask/web",
+    "build:shared": "npm run build --workspace=@codetask/shared",
+    "build:core": "npm run build --workspace=@codetask/core",
+    "build:api": "npm run build --workspace=@codetask/api",
+    "build:worker": "npm run build --workspace=@codetask/worker",
+    "build:web": "npm run build --workspace=@codetask/web",
+    "typecheck": "npm run typecheck --workspace=@codetask/shared && npm run typecheck --workspace=@codetask/core && npm run typecheck --workspace=@codetask/api && npm run typecheck --workspace=@codetask/worker && npm run typecheck --workspace=@codetask/web",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prisma:generate": "npm run prisma:generate --workspace=@codetask/core",
+    "prisma:migrate": "npm run prisma:migrate --workspace=@codetask/core",
+    "prisma:seed": "npm run prisma:seed --workspace=@codetask/core"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^3.0.5"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

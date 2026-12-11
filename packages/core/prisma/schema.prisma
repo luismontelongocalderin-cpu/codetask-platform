@@ -1,0 +1,160 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum JobStatus {
+  RECEIVED
+  QUEUED
+  ANALYZING
+  PLANNING
+  IMPLEMENTING
+  VALIDATING
+  COMMITTING
+  COMPLETED
+  FAILED
+  NEEDS_REVIEW
+}
+
+enum FileAction {
+  CREATE
+  MODIFY
+  DELETE
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  jobs               Job[]
+  telegramConnection TelegramConnection?
+}
+
+model RepositoryConfig {
+  id         String   @id @default(cuid())
+  owner      String
+  repo       String
+  baseBranch String   @default("main")
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  jobs Job[]
+
+  @@unique([owner, repo])
+}
+
+model Job {
+  id                 String    @id @default(cuid())
+  userId             String
+  repositoryConfigId String
+  title              String    @default("Nuevo ejercicio")
+  status             JobStatus @default(RECEIVED)
+  idempotencyKey     String    @unique
+  branchName         String?
+  baseCommitSha      String?
+  commitSha          String?
+  commitUrl          String?
+  analysisResult     Json?
+  implementationPlan Json?
+  errorMessage       String?
+  retryCount         Int       @default(0)
+  correctionAttempts Int       @default(0)
+  createdAt          DateTime  @default(now())
+  startedAt          DateTime?
+  completedAt        DateTime?
+  updatedAt          DateTime  @updatedAt
+
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  repositoryConfig RepositoryConfig @relation(fields: [repositoryConfigId], references: [id])
+  images           JobImage[]
+  files            JobFile[]
+  events           JobEvent[]
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([status])
+}
+
+model JobImage {
+  id           String    @id @default(cuid())
+  jobId        String
+  storageKey   String    @unique
+  originalName String
+  mimeType     String
+  sizeBytes    Int
+  sha256       String
+  expiresAt    DateTime
+  deletedAt    DateTime?
+  createdAt    DateTime  @default(now())
+
+  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId])
+  @@index([expiresAt, deletedAt])
+}
+
+model JobFile {
+  id              String     @id @default(cuid())
+  jobId           String
+  path            String
+  action          FileAction
+  contentSha256   String?
+  validated       Boolean    @default(false)
+  validationNotes String?
+  createdAt       DateTime   @default(now())
+
+  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, path])
+  @@index([jobId])
+}
+
+model TelegramConnection {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  encryptedChatId String
+  chatIdHash      String   @unique
+  username        String?
+  active          Boolean  @default(true)
+  verifiedAt      DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model TelegramLinkCode {
+  id              String    @id @default(cuid())
+  codeHash        String    @unique
+  encryptedChatId String
+  chatIdHash      String
+  username        String?
+  expiresAt       DateTime
+  consumedAt      DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([expiresAt])
+}
+
+model JobEvent {
+  id               String    @id @default(cuid())
+  jobId            String
+  status           JobStatus
+  eventKey         String
+  message          String
+  metadata         Json?
+  notifiedTelegram Boolean   @default(false)
+  createdAt        DateTime  @default(now())
+
+  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, eventKey])
+  @@index([jobId, createdAt])
+}

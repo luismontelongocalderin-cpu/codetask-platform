@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# Local temporary storage & workspaces
+.codetask-storage/
+.codetask-workspaces/
+tmp/
+logs/
+*.log
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
