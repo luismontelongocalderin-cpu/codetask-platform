@@ -7,8 +7,23 @@ import {
   encryptSensitive,
   generateLinkCode,
   hmacSha256Hex,
+  sha256Hex,
   timingSafeStringEqual,
 } from "../security/crypto.js";
+
+/**
+ * Telegram setWebhook only permits [A-Za-z0-9_-] (1..256 chars) in secret_token.
+ * If a hosting provider (e.g. Render generateValue) produces base64 with + / =,
+ * deterministically derive a 48-char hex secret so setWebhook and verification match.
+ */
+function normalizeTelegramWebhookSecret(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (/^[A-Za-z0-9_-]{1,256}$/.test(trimmed)) {
+    return trimmed;
+  }
+  return sha256Hex(trimmed).slice(0, 48);
+}
 
 export interface TelegramUpdate {
   update_id: number;
@@ -155,7 +170,9 @@ export class TelegramService {
 
   constructor(options?: { transport?: TelegramTransport; webhookSecret?: string }) {
     this.transport = options?.transport ?? new HttpTelegramTransport();
-    this.webhookSecret = options?.webhookSecret ?? getEnv().TELEGRAM_WEBHOOK_SECRET;
+    this.webhookSecret = normalizeTelegramWebhookSecret(
+      options?.webhookSecret ?? getEnv().TELEGRAM_WEBHOOK_SECRET
+    );
   }
 
   verifyWebhookSecret(headerValue: string | undefined): boolean {
@@ -174,7 +191,15 @@ export class TelegramService {
   async registerWebhookIfConfigured(): Promise<boolean> {
     const env = getEnv();
     const baseUrl = (env.PUBLIC_API_URL || env.RENDER_EXTERNAL_URL).replace(/\/$/, "");
-    if (!env.TELEGRAM_BOT_TOKEN || !baseUrl || !baseUrl.startsWith("https://")) {
+    if (!env.TELEGRAM_BOT_TOKEN) {
+      logger.warn("Skipping Telegram setWebhook: TELEGRAM_BOT_TOKEN is empty");
+      return false;
+    }
+    if (!baseUrl || !baseUrl.startsWith("https://")) {
+      logger.warn(
+        { baseUrl },
+        "Skipping Telegram setWebhook: PUBLIC_API_URL / RENDER_EXTERNAL_URL is missing or not HTTPS"
+      );
       return false;
     }
 
@@ -192,12 +217,12 @@ export class TelegramService {
       }
     );
 
+    const bodyText = await response.text();
     if (!response.ok) {
-      const body = await response.text();
-      throw new Error(`Telegram setWebhook failed (${response.status}): ${body.slice(0, 300)}`);
+      throw new Error(`Telegram setWebhook failed (${response.status}): ${bodyText.slice(0, 300)}`);
     }
 
-    logger.info({ webhookUrl }, "Telegram webhook registered automatically");
+    logger.info({ webhookUrl, telegramResponse: bodyText.slice(0, 200) }, "Telegram webhook registered automatically");
     return true;
   }
 

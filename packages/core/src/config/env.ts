@@ -9,18 +9,18 @@ const EnvSchema = z.object({
   DATABASE_URL: z.string().min(1).default("postgresql://codetask:codetask@localhost:5432/codetask"),
   REDIS_URL: z.string().min(1).default("redis://localhost:6379"),
 
-  GEMINI_API_KEY: z.string().default(""),
-  GEMINI_MODEL: z.string().min(1).default("gemini-2.5-flash"),
+  GEMINI_API_KEY: z.string().trim().default(""),
+  GEMINI_MODEL: z.string().trim().min(1).default("gemini-2.5-flash"),
 
-  GITHUB_APP_ID: z.string().default(""),
-  GITHUB_PRIVATE_KEY: z.string().default(""),
-  GITHUB_INSTALLATION_ID: z.string().default(""),
-  GITHUB_OWNER: z.string().min(1).default("luismontelongocalderin-cpu"),
-  GITHUB_REPO: z.string().min(1).default("cosmo"),
-  GITHUB_BASE_BRANCH: z.string().min(1).default("main"),
+  GITHUB_APP_ID: z.string().trim().default(""),
+  GITHUB_PRIVATE_KEY: z.string().trim().default(""),
+  GITHUB_INSTALLATION_ID: z.string().trim().default(""),
+  GITHUB_OWNER: z.string().trim().min(1).default("luismontelongocalderin-cpu"),
+  GITHUB_REPO: z.string().trim().min(1).default("cosmo"),
+  GITHUB_BASE_BRANCH: z.string().trim().min(1).default("main"),
 
-  TELEGRAM_BOT_TOKEN: z.string().default(""),
-  TELEGRAM_WEBHOOK_SECRET: z.string().default(""),
+  TELEGRAM_BOT_TOKEN: z.string().trim().default(""),
+  TELEGRAM_WEBHOOK_SECRET: z.string().trim().default(""),
 
   JWT_SECRET: z.string().default(""),
   ENCRYPTION_KEY: z.string().default(""),

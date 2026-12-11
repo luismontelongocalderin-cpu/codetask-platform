@@ -32,7 +32,7 @@ describe("TelegramService formatting & webhook security", () => {
     expect(error).toContain("Imagen borrosa");
   });
 
-  it("verifies webhook secret header using timing-safe comparison", () => {
+  it("verifies webhook secret header using timing-safe comparison and normalizes base64 secrets", () => {
     const service = new TelegramService({
       webhookSecret: "super-secret-webhook-token",
       transport: { sendMessage: async () => {} },
@@ -41,6 +41,13 @@ describe("TelegramService formatting & webhook security", () => {
     expect(service.verifyWebhookSecret("super-secret-webhook-token")).toBe(true);
     expect(service.verifyWebhookSecret("wrong-secret")).toBe(false);
     expect(service.verifyWebhookSecret(undefined)).toBe(false);
+
+    // Base64 secrets from Render generateValue (containing +, /, =) are normalized to Telegram-safe hex
+    const base64Service = new TelegramService({
+      webhookSecret: "abc+def/ghi=123==",
+      transport: { sendMessage: async () => {} },
+    });
+    expect(base64Service.verifyWebhookSecret("abc+def/ghi=123==")).toBe(false);
   });
 
   it("responds to /help command via mocked Telegram transport", async () => {

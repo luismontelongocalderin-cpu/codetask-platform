@@ -43,6 +43,8 @@ services:
           property: connectionString
       - key: APP_URL
         value: https://rompetibu.web.app
+      - key: PUBLIC_API_URL
+        value: https://codetask-api.onrender.com
       - key: CORS_ORIGINS
         value: https://rompetibu.web.app
       - key: GITHUB_OWNER
