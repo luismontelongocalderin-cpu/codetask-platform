@@ -575,4 +575,118 @@ describe("ExerciseJobProcessor full background lifecycle (mocked integrations)",
     );
     expect(completedNotice?.skipGitHub).toBe(true);
   });
+
+  it("starts every job cleanly from canonicalBaseFiles and resets untouched dirty files on main", async () => {
+    const harness = createInMemoryHarness(makeBaseJob("job-canonical"));
+    let receivedHtmlInGemini = "";
+    let publishedChanges: Array<{ path: string; content?: string }> = [];
+
+    const canonicalBaseFiles = {
+      "index.html": "<!DOCTYPE html><html><head><link rel=\"stylesheet\" href=\"style.css\"></head><body><h1>BASE LIMPIA</h1><script src=\"app.js\"></script></body></html>",
+      "style.css": "body { background: #0c1222; }",
+      "app.js": "console.log('base limpia');",
+    };
+
+    const dirtyGitHub: GitHubRepositoryService = {
+      getConfiguredRepo: () => ({
+        owner: "luismontelongocalderin-cpu",
+        repo: "cosmo",
+        baseBranch: "main",
+      }),
+      async fetchRepositorySnapshot(owner, repo, baseBranch) {
+        return {
+          owner,
+          repo,
+          baseBranch,
+          baseCommitSha: "dirty-sha",
+          baseTreeSha: "dirty-tree",
+          fileTree: ["index.html", "style.css", "app.js"],
+          relevantFiles: new Map([
+            ["index.html", "<html><body>OLD EXERCISE LEFTOVER</body></html>"],
+            ["style.css", ".old-exercise { color: pink; }"],
+            ["app.js", "console.log('old leftover');"],
+          ]),
+          techSummary: "HTML5, CSS3, JavaScript",
+        };
+      },
+      async publishValidatedChanges({ owner, repo, changes }) {
+        publishedChanges = changes.map((c) => ({ path: c.path, content: c.content }));
+        return {
+          branchName: "main",
+          commitSha: "clean-sha-1",
+          commitUrl: `https://github.com/${owner}/${repo}/commit/clean-sha-1`,
+          repoUrl: `https://github.com/${owner}/${repo}`,
+          mergedToBase: true,
+          alreadyPublished: false,
+        };
+      },
+    };
+
+    const gemini: GeminiCodeService = {
+      async analyzeExerciseImages(_imgs, repoCtx): Promise<ExerciseAnalysis> {
+        receivedHtmlInGemini =
+          repoCtx.relevantFiles.find((f) => f.path === "index.html")?.content ?? "";
+        return {
+          legible: true,
+          needsReview: false,
+          detectedExercises: [
+            {
+              title: "Nuevo ej",
+              statement: "Añadir alerta",
+              examples: [],
+              mandatoryRequirements: [],
+              optionalRequirements: [],
+              technicalConstraints: [],
+              ambiguousOrIllegibleParts: [],
+            },
+          ],
+          targetFiles: ["app.js"],
+          confidence: 0.95,
+          warnings: [],
+        };
+      },
+      async generateImplementation(): Promise<ImplementationPlan> {
+        return {
+          summary: "Añadido en app.js sobre base limpia",
+          files: [
+            {
+              path: "app.js",
+              action: "modify",
+              content: "console.log('base limpia');\nconsole.log('nuevo ej');\n",
+            },
+          ],
+          tests: [],
+          warnings: [],
+        };
+      },
+      async correctImplementation() {
+        throw new Error("Not needed");
+      },
+    };
+
+    const processor = new ExerciseJobProcessor({
+      persistence: harness.persistence,
+      storage: harness.storage,
+      gemini,
+      github: dirtyGitHub,
+      telegram: harness.telegram,
+      canonicalBaseFiles,
+    });
+
+    await processor.process({ jobId: "job-canonical", attemptNumber: 1, maxAttempts: 25 });
+
+    // Gemini saw the clean canonical base, NOT the old leftover exercise from main
+    expect(receivedHtmlInGemini).toContain("BASE LIMPIA");
+    expect(receivedHtmlInGemini).not.toContain("OLD EXERCISE LEFTOVER");
+
+    // Published changes include app.js with new code AND reset index.html & style.css cleanly to base
+    expect(publishedChanges.map((c) => c.path).sort()).toEqual([
+      "app.js",
+      "index.html",
+      "style.css",
+    ]);
+    expect(publishedChanges.find((c) => c.path === "style.css")?.content).toBe(
+      canonicalBaseFiles["style.css"]
+    );
+  });
 });

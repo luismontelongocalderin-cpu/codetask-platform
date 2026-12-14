@@ -39,6 +39,10 @@ const EnvSchema = z.object({
     .string()
     .transform((v) => v === "true")
     .default("false"),
+  USE_CANONICAL_BASE: z
+    .string()
+    .transform((v) => v !== "false")
+    .default("true"),
 
   STORAGE_ENDPOINT: z.string().default(""),
   STORAGE_REGION: z.string().default("us-east-1"),

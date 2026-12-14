@@ -11,3 +11,4 @@ export * from "./github/github.service.js";
 export * from "./telegram/telegram.service.js";
 export * from "./worker/processor.js";
 export * from "./worker/runner.js";
+export * from "./templates/cosmo-base.js";

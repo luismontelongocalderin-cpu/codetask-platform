@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   ExerciseAnalysisSchema,
   type ExerciseAnalysis,
@@ -17,6 +18,7 @@ import { GitHubConflictError, type GitHubRepositoryService } from "../github/git
 import { logger } from "../logger/index.js";
 import type { StorageProvider } from "../storage/storage.service.js";
 import type { TelegramNotificationPayload } from "../telegram/telegram.service.js";
+import { COSMO_BASE_FILES } from "../templates/cosmo-base.js";
 
 export interface JobRecordForProcessing {
   id: string;
@@ -205,6 +207,7 @@ export interface ExerciseProcessorDeps {
   implementationEngine?: ImplementationEngine;
   validationEngine?: ValidationEngine;
   maxCorrectionAttempts?: number;
+  canonicalBaseFiles?: Readonly<Record<string, string>> | null;
 }
 
 export interface ProcessJobContext {
@@ -217,12 +220,20 @@ export class ExerciseJobProcessor {
   private readonly implementationEngine: ImplementationEngine;
   private readonly validationEngine: ValidationEngine;
   private readonly maxCorrectionAttempts: number;
+  private readonly canonicalBaseFiles: Readonly<Record<string, string>> | null;
 
   constructor(private readonly deps: ExerciseProcessorDeps) {
     this.implementationEngine = deps.implementationEngine ?? new ImplementationEngine();
     this.validationEngine = deps.validationEngine ?? new ValidationEngine();
     this.maxCorrectionAttempts =
       deps.maxCorrectionAttempts ?? getEnv().MAX_CORRECTION_ATTEMPTS;
+    if (deps.canonicalBaseFiles !== undefined) {
+      this.canonicalBaseFiles = deps.canonicalBaseFiles;
+    } else {
+      const env = getEnv();
+      this.canonicalBaseFiles =
+        env.USE_CANONICAL_BASE && env.NODE_ENV !== "test" ? COSMO_BASE_FILES : null;
+    }
   }
 
   async process(ctx: ProcessJobContext): Promise<void> {
@@ -301,12 +312,20 @@ export class ExerciseJobProcessor {
 
       const snapshot = await this.deps.github.fetchRepositorySnapshot(owner, repo, baseBranch);
 
+      // Always start from the clean canonical base (index.html, style.css, app.js) when enabled
+      const workingBaseFiles = new Map<string, string>(snapshot.relevantFiles);
+      if (this.canonicalBaseFiles) {
+        for (const [basePath, baseContent] of Object.entries(this.canonicalBaseFiles)) {
+          workingBaseFiles.set(basePath, baseContent);
+        }
+      }
+
       const repoContext = {
         owner: snapshot.owner,
         repo: snapshot.repo,
         baseBranch: snapshot.baseBranch,
         fileTree: snapshot.fileTree,
-        relevantFiles: Array.from(snapshot.relevantFiles.entries()).map(([filePath, content]) => ({
+        relevantFiles: Array.from(workingBaseFiles.entries()).map(([filePath, content]) => ({
           path: filePath,
           content,
         })),
@@ -384,7 +403,7 @@ export class ExerciseJobProcessor {
         try {
           session = await this.implementationEngine.prepareAndApply({
             jobId: job.id,
-            existingFiles: snapshot.relevantFiles,
+            existingFiles: workingBaseFiles,
             plan,
           });
 
@@ -456,7 +475,40 @@ export class ExerciseJobProcessor {
         return;
       }
 
+      // Ensure all 3 canonical base files stay cleanly reset from base on GitHub
+      // even if Gemini only needed to modify a subset of them for this exercise
+      const finalChangesToPublish: PreparedFileChange[] = [...validatedChanges];
+      if (this.canonicalBaseFiles) {
+        const touched = new Set(validatedChanges.map((c) => c.path));
+        for (const [basePath, baseContent] of Object.entries(this.canonicalBaseFiles)) {
+          if (!touched.has(basePath)) {
+            const currentOnRemote = snapshot.relevantFiles.get(basePath);
+            if (currentOnRemote !== baseContent) {
+              finalChangesToPublish.push({
+                path: basePath,
+                action: "modify",
+                content: baseContent,
+                contentSha256: createHash("sha256").update(baseContent, "utf8").digest("hex"),
+                previousContent: currentOnRemote,
+              });
+            }
+          }
+        }
+      }
+
       if (job.skipGitHub) {
+        await this.deps.persistence.saveJobFiles(
+          job.id,
+          finalChangesToPublish.map((change) => ({
+            path: change.path,
+            action: change.action,
+            content: change.content,
+            contentSha256: change.contentSha256,
+            validated: true,
+            validationNotes: "OK (canonical base)",
+          }))
+        );
+
         await this.deps.persistence.updateJobState(
           job.id,
           {
@@ -478,7 +530,7 @@ export class ExerciseJobProcessor {
           status: "COMPLETED",
           skipGitHub: true,
           repoName: repo,
-          filesModified: validatedChanges.map((c) => c.path),
+          filesModified: finalChangesToPublish.map((c) => c.path),
         });
         return;
       }
@@ -502,7 +554,7 @@ export class ExerciseJobProcessor {
         baseBranch,
         baseCommitSha: snapshot.baseCommitSha,
         commitMessage: getEnv().GITHUB_COMMIT_MESSAGE || "cosmo",
-        changes: validatedChanges,
+        changes: finalChangesToPublish,
       });
 
       await this.deps.persistence.updateJobState(
