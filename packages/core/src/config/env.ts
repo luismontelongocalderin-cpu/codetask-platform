@@ -18,6 +18,7 @@ const EnvSchema = z.object({
   GITHUB_OWNER: z.string().trim().min(1).default("luismontelongocalderin-cpu"),
   GITHUB_REPO: z.string().trim().min(1).default("cosmo"),
   GITHUB_BASE_BRANCH: z.string().trim().min(1).default("main"),
+  GITHUB_COMMIT_MESSAGE: z.string().trim().min(1).default("cosmo"),
 
   TELEGRAM_BOT_TOKEN: z.string().trim().default(""),
   TELEGRAM_WEBHOOK_SECRET: z.string().trim().default(""),

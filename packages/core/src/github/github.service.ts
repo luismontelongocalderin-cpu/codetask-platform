@@ -297,12 +297,22 @@ export class GitHubAppService implements GitHubRepositoryService {
 
     const branchName = `codetask/job-${jobId}`;
     const repoUrl = `https://github.com/${owner}/${repo}`;
-    const jobMarker = `[codetask-job:${jobId}]`;
-    const fullCommitMessage = options.commitMessage.includes(jobMarker)
-      ? options.commitMessage
-      : `${options.commitMessage}\n\n${jobMarker}`;
+    const fullCommitMessage = (options.commitMessage || "cosmo").trim();
 
-    // 1. Idempotency check: inspect if job branch already exists with this job's commit
+    const cleanupTempBranch = async () => {
+      try {
+        await this.ghRequest(
+          "DELETE",
+          `/repos/${owner}/${repo}/git/refs/heads/${encodeURIComponent(branchName)}`,
+          undefined,
+          [204, 404, 422]
+        );
+      } catch (err) {
+        logger.warn({ err, branchName }, "Failed to delete temporary job branch after publish");
+      }
+    };
+
+    // 1. Idempotency check: inspect if job branch already exists from a previous retry
     const existingBranch = await this.ghRequest<{ object: { sha: string } }>(
       "GET",
       `/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(branchName)}`,
@@ -320,7 +330,7 @@ export class GitHubAppService implements GitHubRepositoryService {
         `/repos/${owner}/${repo}/git/commits/${branchHeadSha}`
       );
 
-      if (existingCommit.data.message?.includes(jobMarker)) {
+      if (existingCommit.data.message?.trim() === fullCommitMessage) {
         logger.info({ jobId, branchName, branchHeadSha }, "Job commit already exists; reusing idempotently");
         commitSha = branchHeadSha;
         alreadyPublished = true;
@@ -429,8 +439,9 @@ export class GitHubAppService implements GitHubRepositoryService {
     const currentBaseSha = currentBaseRef.data.object.sha;
 
     if (currentBaseSha === commitSha) {
+      await cleanupTempBranch();
       return {
-        branchName,
+        branchName: baseBranch,
         commitSha,
         commitUrl: `${repoUrl}/commit/${commitSha}`,
         repoUrl,
@@ -452,8 +463,9 @@ export class GitHubAppService implements GitHubRepositoryService {
       );
 
       if (ffRes.status === 200) {
+        await cleanupTempBranch();
         return {
-          branchName,
+          branchName: baseBranch,
           commitSha,
           commitUrl: `${repoUrl}/commit/${commitSha}`,
           repoUrl,
@@ -470,7 +482,7 @@ export class GitHubAppService implements GitHubRepositoryService {
       {
         base: baseBranch,
         head: branchName,
-        commit_message: `Merge ${branchName} into ${baseBranch} ${jobMarker}`,
+        commit_message: fullCommitMessage,
       },
       [204, 409]
     );
@@ -483,8 +495,9 @@ export class GitHubAppService implements GitHubRepositoryService {
     }
 
     const finalSha = mergeRes.data?.sha ?? commitSha;
+    await cleanupTempBranch();
     return {
-      branchName,
+      branchName: baseBranch,
       commitSha: finalSha,
       commitUrl: `${repoUrl}/commit/${finalSha}`,
       repoUrl,

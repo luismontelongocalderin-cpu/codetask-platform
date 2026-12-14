@@ -74,6 +74,10 @@ describe("GitHubAppService (mocked API, zero real pushes)", () => {
         });
       }
 
+      if (method === "DELETE" && url.includes("/git/refs/heads/codetask%2Fjob-job123")) {
+        return new Response("", { status: 204 });
+      }
+
       return new Response("Unexpected endpoint: " + url, { status: 500 });
     };
 
@@ -93,7 +97,7 @@ describe("GitHubAppService (mocked API, zero real pushes)", () => {
       repo: "cosmo",
       baseBranch: "main",
       baseCommitSha: "base-sha-1",
-      commitMessage: "feat: solve exercise 1",
+      commitMessage: "cosmo",
       changes: [
         {
           path: "app.js",
@@ -103,13 +107,18 @@ describe("GitHubAppService (mocked API, zero real pushes)", () => {
       ],
     });
 
-    expect(result.branchName).toBe("codetask/job-job123");
+    expect(result.branchName).toBe("main");
     expect(result.commitSha).toBe("new-commit-sha-1");
     expect(result.commitUrl).toBe(
       "https://github.com/luismontelongocalderin-cpu/cosmo/commit/new-commit-sha-1"
     );
     expect(result.mergedToBase).toBe(true);
     expect(result.alreadyPublished).toBe(false);
+    const commitCall = calls.find((c) => c.method === "POST" && c.url.endsWith("/git/commits"));
+    expect((commitCall?.body as { message?: string })?.message).toBe("cosmo");
+    expect(calls.some((c) => c.method === "DELETE" && c.url.includes("codetask%2Fjob-job123"))).toBe(
+      true
+    );
   });
 
   it("prevents duplicate commits on idempotent retry when job branch commit already exists", async () => {
@@ -137,7 +146,7 @@ describe("GitHubAppService (mocked API, zero real pushes)", () => {
 
       if (method === "GET" && url.includes("/git/commits/existing-commit-sha")) {
         return new Response(
-          JSON.stringify({ message: "feat: done\n\n[codetask-job:job-dup]" }),
+          JSON.stringify({ message: "cosmo" }),
           { status: 200 }
         );
       }
@@ -171,7 +180,7 @@ describe("GitHubAppService (mocked API, zero real pushes)", () => {
       repo: "cosmo",
       baseBranch: "main",
       baseCommitSha: "base-sha-1",
-      commitMessage: "feat: done",
+      commitMessage: "cosmo",
       changes: [{ path: "app.js", action: "modify", content: "console.log(1);" }],
     });
 

@@ -446,7 +446,7 @@ export class ExerciseJobProcessor {
         repo,
         baseBranch,
         baseCommitSha: snapshot.baseCommitSha,
-        commitMessage: plan.commitMessage || `feat(codetask): ${derivedTitle}`,
+        commitMessage: getEnv().GITHUB_COMMIT_MESSAGE || "cosmo",
         changes: validatedChanges,
       });
 
