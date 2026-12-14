@@ -120,6 +120,7 @@ export function createJobsRouter(deps: JobsRouterDeps): Router {
       });
 
       const userId = req.user!.id;
+      const skipGitHub = String(req.body?.skipGitHub ?? "").toLowerCase() === "true";
       const idempotencyKey = crypto.randomUUID();
       const expiresAt = new Date(Date.now() + env.IMAGE_RETENTION_HOURS * 3600 * 1000);
 
@@ -160,6 +161,7 @@ export function createJobsRouter(deps: JobsRouterDeps): Router {
           repositoryConfigId: repoConfig.id,
           title: `Ejercicio (${uploadedImages.length} ${uploadedImages.length === 1 ? "foto" : "fotos"})`,
           status: "RECEIVED",
+          skipGitHub,
           idempotencyKey,
           images: {
             create: uploadedImages.map((img) => ({
@@ -188,12 +190,14 @@ export function createJobsRouter(deps: JobsRouterDeps): Router {
         where: { id: job.id },
         data: {
           status: "QUEUED",
-          branchName: `codetask/job-${job.id}`,
+          branchName: skipGitHub ? null : `codetask/job-${job.id}`,
           events: {
             create: {
               status: "QUEUED",
               eventKey: "QUEUED",
-              message: "Trabajo encolado para procesamiento en segundo plano.",
+              message: skipGitHub
+                ? "Trabajo encolado en modo solo vista previa (sin commit en GitHub)."
+                : "Trabajo encolado para procesamiento en segundo plano.",
             },
           },
         },
@@ -245,6 +249,7 @@ export function createJobsRouter(deps: JobsRouterDeps): Router {
           id: job.id,
           title: job.title,
           status: job.status as JobStatus,
+          skipGitHub: job.skipGitHub,
           repository: job.repositoryConfig.repo,
           branchName: job.branchName,
           commitSha: job.commitSha,
@@ -283,6 +288,7 @@ export function createJobsRouter(deps: JobsRouterDeps): Router {
               path: true,
               action: true,
               validated: true,
+              content: true,
             },
           },
           events: {
@@ -307,6 +313,7 @@ export function createJobsRouter(deps: JobsRouterDeps): Router {
           id: job.id,
           title: job.title,
           status: job.status as JobStatus,
+          skipGitHub: job.skipGitHub,
           repository: job.repositoryConfig.repo,
           branchName: job.branchName,
           commitSha: job.commitSha,

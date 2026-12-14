@@ -22,6 +22,7 @@ export interface JobRecordForProcessing {
   id: string;
   userId: string;
   status: JobStatus;
+  skipGitHub?: boolean;
   retryCount: number;
   commitSha: string | null;
   analysisResult?: ExerciseAnalysis | null;
@@ -65,6 +66,7 @@ export interface JobPersistenceAdapter {
     files: Array<{
       path: string;
       action: "create" | "modify" | "delete";
+      content?: string;
       contentSha256?: string;
       validated: boolean;
       validationNotes?: string;
@@ -94,6 +96,7 @@ export class PrismaJobPersistenceAdapter implements JobPersistenceAdapter {
       id: job.id,
       userId: job.userId,
       status: job.status as JobStatus,
+      skipGitHub: job.skipGitHub,
       retryCount: job.retryCount,
       commitSha: job.commitSha,
       analysisResult: parsedCachedAnalysis?.success ? parsedCachedAnalysis.data : null,
@@ -182,6 +185,7 @@ export class PrismaJobPersistenceAdapter implements JobPersistenceAdapter {
             jobId,
             path: file.path,
             action: prismaAction,
+            content: file.content ?? null,
             contentSha256: file.contentSha256 ?? null,
             validated: file.validated,
             validationNotes: file.validationNotes ?? null,
@@ -229,7 +233,7 @@ export class ExerciseJobProcessor {
       throw new Error(`Job ${jobId} not found in database`);
     }
 
-    if (job.status === "COMPLETED" && job.commitSha) {
+    if (job.status === "COMPLETED" && (job.commitSha || job.skipGitHub)) {
       logger.info({ jobId, commitSha: job.commitSha }, "Job already completed; skipping duplicate run");
       return;
     }
@@ -405,6 +409,7 @@ export class ExerciseJobProcessor {
             session.appliedChanges.map((change) => ({
               path: change.path,
               action: change.action,
+              content: change.content,
               contentSha256: change.contentSha256,
               validated: validation.valid,
               validationNotes: validation.valid
@@ -448,6 +453,33 @@ export class ExerciseJobProcessor {
       if (!validatedChanges) {
         const failureReason = `La validación del código falló tras ${this.maxCorrectionAttempts} intentos de corrección: ${lastErrors.join(" | ")}`;
         await this.markTerminalFailure(job, "FAILED", failureReason);
+        return;
+      }
+
+      if (job.skipGitHub) {
+        await this.deps.persistence.updateJobState(
+          job.id,
+          {
+            status: "COMPLETED",
+            correctionAttempts,
+            completedAt: new Date(),
+            errorMessage: null,
+          },
+          {
+            eventKey: "COMPLETED",
+            message: "Ejercicio resuelto y validado en modo solo vista previa (sin commit en GitHub).",
+          }
+        );
+
+        await this.deps.telegram.notifyJobEventOnce({
+          jobId: job.id,
+          userId: job.userId,
+          eventKey: "TELEGRAM_COMPLETED",
+          status: "COMPLETED",
+          skipGitHub: true,
+          repoName: repo,
+          filesModified: validatedChanges.map((c) => c.path),
+        });
         return;
       }
 

@@ -132,6 +132,7 @@ export interface JobSummaryDTO {
   id: string;
   title: string;
   status: JobStatus;
+  skipGitHub: boolean;
   repository: string;
   branchName: string | null;
   commitSha: string | null;
@@ -159,6 +160,7 @@ export interface JobDetailDTO extends JobSummaryDTO {
     path: string;
     action: string;
     validated: boolean;
+    content: string | null;
   }>;
 }
 

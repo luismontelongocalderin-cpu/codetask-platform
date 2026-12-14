@@ -44,7 +44,7 @@ export async function checkBackendHealth(): Promise<boolean> {
   }
 
   const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 3500);
+  const timeout = window.setTimeout(() => controller.abort(), 15000);
 
   try {
     const response = await fetch(`${API_BASE}/api/health`, {
@@ -59,7 +59,8 @@ export async function checkBackendHealth(): Promise<boolean> {
     const data = (await response.json()) as { service?: string };
     return data?.service === "codetask-api";
   } catch {
-    return false;
+    // If VITE_API_URL is explicitly configured (e.g. Render Free waking up), keep API enabled
+    return Boolean(API_BASE);
   } finally {
     window.clearTimeout(timeout);
   }
@@ -154,11 +155,15 @@ export async function fetchMe(): Promise<{ user: AuthUserDTO }> {
 }
 
 export async function submitJob(
-  files: File[]
+  files: File[],
+  options?: { skipGitHub?: boolean }
 ): Promise<{ id: string; status: string; createdAt: string; message: string }> {
   const formData = new FormData();
   for (const file of files) {
     formData.append("images", file, file.name);
+  }
+  if (options?.skipGitHub) {
+    formData.append("skipGitHub", "true");
   }
 
   return apiRequest<{ id: string; status: string; createdAt: string; message: string }>("/api/jobs", {

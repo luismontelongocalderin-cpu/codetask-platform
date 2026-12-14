@@ -517,4 +517,62 @@ describe("ExerciseJobProcessor full background lifecycle (mocked integrations)",
     expect(harness.sentNotifications.filter((n) => n.eventKey === "TELEGRAM_SATURATED")).toHaveLength(1);
     expect(harness.sentNotifications.filter((n) => n.eventKey === "TELEGRAM_COMPLETED")).toHaveLength(1);
   });
+
+  it("skips GitHub commit when skipGitHub is enabled (preview-only mode) and still notifies Telegram", async () => {
+    const harness = createInMemoryHarness({ ...makeBaseJob("job-preview"), skipGitHub: true });
+    let published = false;
+
+    const gemini: GeminiCodeService = {
+      async analyzeExerciseImages(): Promise<ExerciseAnalysis> {
+        return {
+          legible: true,
+          needsReview: false,
+          detectedExercises: [
+            {
+              title: "Solo vista previa",
+              statement: "Botón interactivo",
+              examples: [],
+              mandatoryRequirements: [],
+              optionalRequirements: [],
+              technicalConstraints: [],
+              ambiguousOrIllegibleParts: [],
+            },
+          ],
+          targetFiles: ["app.js"],
+          confidence: 0.95,
+          warnings: [],
+        };
+      },
+      async generateImplementation(): Promise<ImplementationPlan> {
+        return {
+          summary: "Listo en vista previa",
+          files: [{ path: "app.js", action: "modify", content: "console.log('preview');\n" }],
+          tests: [],
+          warnings: [],
+        };
+      },
+      async correctImplementation() {
+        throw new Error("Not needed");
+      },
+    };
+
+    const processor = new ExerciseJobProcessor({
+      persistence: harness.persistence,
+      storage: harness.storage,
+      gemini,
+      github: makeMockGitHub(() => {
+        published = true;
+      }),
+      telegram: harness.telegram,
+    });
+
+    await processor.process({ jobId: "job-preview", attemptNumber: 1, maxAttempts: 25 });
+
+    expect(published).toBe(false);
+    expect(harness.getJob().status).toBe("COMPLETED");
+    const completedNotice = harness.sentNotifications.find(
+      (n) => n.eventKey === "TELEGRAM_COMPLETED"
+    );
+    expect(completedNotice?.skipGitHub).toBe(true);
+  });
 });

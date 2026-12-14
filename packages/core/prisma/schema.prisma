@@ -58,6 +58,7 @@ model Job {
   repositoryConfigId String
   title              String    @default("Nuevo ejercicio")
   status             JobStatus @default(RECEIVED)
+  skipGitHub         Boolean   @default(false)
   idempotencyKey     String    @unique
   branchName         String?
   baseCommitSha      String?
@@ -106,6 +107,7 @@ model JobFile {
   jobId           String
   path            String
   action          FileAction
+  content         String?
   contentSha256   String?
   validated       Boolean    @default(false)
   validationNotes String?

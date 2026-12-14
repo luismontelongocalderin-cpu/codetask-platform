@@ -48,6 +48,7 @@ export interface TelegramNotificationPayload {
   userId: string;
   eventKey: string;
   status: JobStatus;
+  skipGitHub?: boolean;
   repoName?: string;
   filesModified?: string[];
   commitSha?: string;
@@ -160,6 +161,31 @@ export function formatSaturationMessage(jobId: string): string {
     `ID: ${jobId}`,
     "",
     "No tienes que hacer nada: CodeTask seguirá reintentando automáticamente hasta completar el ejercicio y avisarte aquí.",
+  ].join("\n");
+}
+
+export function formatPreviewReadyMessage(params: {
+  jobId: string;
+  filesModified: string[];
+  appUrl: string;
+}): string {
+  const filesList =
+    params.filesModified.length > 0
+      ? params.filesModified.map((f) => `- ${f}`).join("\n")
+      : "- (sin cambios)";
+
+  return [
+    "✅ EJERCICIO LISTO (SOLO VISTA PREVIA)",
+    "",
+    "El ejercicio se ha resuelto y validado sin crear ningún commit en GitHub.",
+    "",
+    `ID: ${params.jobId}`,
+    "",
+    "Archivos generados:",
+    filesList,
+    "",
+    "Ábrelo y descárgalo en CodeTask:",
+    params.appUrl,
   ].join("\n");
 }
 
@@ -449,6 +475,12 @@ export class TelegramService {
       text = formatReceivedMessage(payload.jobId);
     } else if (payload.status === "ANALYZING") {
       text = formatProcessingStartedMessage(payload.jobId);
+    } else if (payload.status === "COMPLETED" && payload.skipGitHub) {
+      text = formatPreviewReadyMessage({
+        jobId: payload.jobId,
+        filesModified: payload.filesModified ?? [],
+        appUrl: getEnv().APP_URL,
+      });
     } else if (payload.status === "COMPLETED") {
       text = formatCompletedMessage({
         repoName: payload.repoName ?? getEnv().GITHUB_REPO,

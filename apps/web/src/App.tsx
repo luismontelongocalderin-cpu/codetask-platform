@@ -34,6 +34,7 @@ import {
 import { AuthView } from "./components/AuthView";
 import { CameraModal } from "./components/CameraModal";
 import { JobCard } from "./components/JobCard";
+import { JobFilesModal } from "./components/JobFilesModal";
 import { TelegramLinkModal } from "./components/TelegramLinkModal";
 
 interface BeforeInstallPromptEvent extends Event {
@@ -58,6 +59,8 @@ export function App() {
 
   const [cameraModalOpen, setCameraModalOpen] = useState(false);
   const [telegramModalOpen, setTelegramModalOpen] = useState(false);
+  const [skipGitHub, setSkipGitHub] = useState(false);
+  const [inspectJobId, setInspectJobId] = useState<string | null>(null);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
   const nativeCameraInputRef = useRef<HTMLInputElement | null>(null);
@@ -230,7 +233,10 @@ export function App() {
     setFormError(null);
 
     try {
-      const result = await submitJob(images.map((item) => item.file));
+      const result = await submitJob(
+        images.map((item) => item.file),
+        { skipGitHub }
+      );
       clearImages();
       setReceipt({ id: result.id, createdAt: result.createdAt });
       void loadJobs();
@@ -497,6 +503,24 @@ export function App() {
                   ))}
                 </div>
 
+                <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-[#0e1526] border border-slate-800/90 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={skipGitHub}
+                    onChange={(e) => setSkipGitHub(e.target.checked)}
+                    disabled={submitting}
+                    className="mt-0.5 w-4 h-4 rounded border-slate-600 bg-slate-900 text-blue-500 focus:ring-blue-500"
+                  />
+                  <div className="space-y-0.5">
+                    <span className="block text-xs font-semibold text-slate-100">
+                      Solo vista previa (sin historial de commits)
+                    </span>
+                    <span className="block text-[11px] text-slate-400 leading-relaxed">
+                      Resuelve y valida la página para verla y descargarla aquí sin subir commits a GitHub.
+                    </span>
+                  </div>
+                </label>
+
                 <button
                   type="button"
                   onClick={handleSubmitJob}
@@ -551,7 +575,11 @@ export function App() {
               ) : (
                 <div className="space-y-2.5">
                   {recentJobs.map((job) => (
-                    <JobCard key={job.id} job={job} />
+                    <JobCard
+                      key={job.id}
+                      job={job}
+                      onInspectFiles={(id) => setInspectJobId(id)}
+                    />
                   ))}
                 </div>
               )}
@@ -585,7 +613,12 @@ export function App() {
             ) : (
               <div className="space-y-3">
                 {jobs.map((job) => (
-                  <JobCard key={job.id} job={job} detailed />
+                  <JobCard
+                    key={job.id}
+                    job={job}
+                    detailed
+                    onInspectFiles={(id) => setInspectJobId(id)}
+                  />
                 ))}
               </div>
             )}
@@ -607,6 +640,11 @@ export function App() {
         onLinked={() => {
           setUser((prev) => (prev ? { ...prev, telegramLinked: true } : prev));
         }}
+      />
+
+      <JobFilesModal
+        jobId={inspectJobId}
+        onClose={() => setInspectJobId(null)}
       />
     </div>
   );
