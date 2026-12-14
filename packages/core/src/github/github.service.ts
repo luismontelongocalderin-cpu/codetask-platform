@@ -518,7 +518,36 @@ export class GitHubAppService implements GitHubRepositoryService {
       );
     }
 
-    const finalSha = mergeRes.data?.sha ?? commitSha;
+    // Re-wrap merged tree with configured user author/committer so the GitHub App bot never appears in Contributors
+    let finalSha = mergeRes.data?.sha ?? commitSha;
+    if (mergeRes.status === 201 && mergeRes.data?.sha && this.authorName && this.authorEmail) {
+      const mergedCommit = await this.ghRequest<{ tree: { sha: string } }>(
+        "GET",
+        `/repos/${owner}/${repo}/git/commits/${mergeRes.data.sha}`
+      );
+      const ts = new Date().toISOString();
+      const userCommit = await this.ghRequest<{ sha: string }>(
+        "POST",
+        `/repos/${owner}/${repo}/git/commits`,
+        {
+          message: fullCommitMessage,
+          tree: mergedCommit.data.tree.sha,
+          parents: [currentBaseSha],
+          author: { name: this.authorName, email: this.authorEmail, date: ts },
+          committer: { name: this.authorName, email: this.authorEmail, date: ts },
+        }
+      );
+      const updateRes = await this.ghRequest(
+        "PATCH",
+        `/repos/${owner}/${repo}/git/refs/heads/${encodeURIComponent(baseBranch)}`,
+        { sha: userCommit.data.sha, force: true },
+        [422]
+      );
+      if (updateRes.status === 200) {
+        finalSha = userCommit.data.sha;
+      }
+    }
+
     await cleanupTempBranch();
     return {
       branchName: baseBranch,
