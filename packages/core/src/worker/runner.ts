@@ -5,6 +5,7 @@ import { GitHubAppService } from "../github/github.service.js";
 import { createLogger } from "../logger/index.js";
 import {
   CODETASK_QUEUE_NAME,
+  computeCappedBackoffMs,
   createRedisConnection,
   type ExerciseJobPayload,
 } from "../queue/job.queue.js";
@@ -62,6 +63,9 @@ export function startBullMQWorker(options?: {
     {
       connection: connection as unknown as import("bullmq").ConnectionOptions,
       concurrency: env.WORKER_CONCURRENCY,
+      settings: {
+        backoffStrategy: (attemptsMade: number) => computeCappedBackoffMs(attemptsMade),
+      },
     }
   );
 

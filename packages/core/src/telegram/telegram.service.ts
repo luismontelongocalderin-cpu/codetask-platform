@@ -151,6 +151,18 @@ export function formatCompletedMessage(params: {
   ].join("\n");
 }
 
+export function formatSaturationMessage(jobId: string): string {
+  return [
+    "⏳ CODETASK — ALTA DEMANDA EN GEMINI",
+    "",
+    "El servicio de IA está temporalmente saturado (503/429).",
+    "",
+    `ID: ${jobId}`,
+    "",
+    "No tienes que hacer nada: CodeTask seguirá reintentando automáticamente hasta completar el ejercicio y avisarte aquí.",
+  ].join("\n");
+}
+
 export function formatErrorMessage(jobId: string, errorMessage: string): string {
   return [
     "❌ ERROR EN EL EJERCICIO",
@@ -431,7 +443,9 @@ export class TelegramService {
     });
 
     let text: string;
-    if (payload.status === "RECEIVED") {
+    if (payload.eventKey === "TELEGRAM_SATURATED") {
+      text = formatSaturationMessage(payload.jobId);
+    } else if (payload.status === "RECEIVED") {
       text = formatReceivedMessage(payload.jobId);
     } else if (payload.status === "ANALYZING") {
       text = formatProcessingStartedMessage(payload.jobId);

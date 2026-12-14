@@ -59,7 +59,36 @@ const FALLBACK_GEMINI_MODELS = [
   "gemini-3.5-flash-lite",
   "gemini-3.5-flash",
   "gemini-flash-latest",
+  "gemini-2.5-flash-lite",
 ] as const;
+
+export class GeminiOverloadedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GeminiOverloadedError";
+  }
+}
+
+export function isSaturationError(err: unknown): boolean {
+  if (err instanceof GeminiOverloadedError) return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  const status =
+    typeof err === "object" && err !== null && "status" in err
+      ? Number((err as { status?: unknown }).status)
+      : undefined;
+  return (
+    status === 429 ||
+    status === 503 ||
+    status === 504 ||
+    /\b(429|503|504)\b|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|Service Unavailable|temporarily unavailable|try again later|rate limit|ECONNRESET|ETIMEDOUT|fetch failed/i.test(
+      msg
+    )
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function extractJsonObject(rawText: string): unknown {
   const trimmed = rawText.trim();
@@ -139,12 +168,19 @@ export class GoogleGeminiService implements GeminiCodeService {
   private readonly apiKey: string;
   private model: string;
   private client: GoogleGenAI | null = null;
+  private readonly inlineRetryDelaysMs: number[];
 
-  constructor(options?: { apiKey?: string; model?: string; client?: GoogleGenAI }) {
+  constructor(options?: {
+    apiKey?: string;
+    model?: string;
+    client?: GoogleGenAI;
+    inlineRetryDelaysMs?: number[];
+  }) {
     const env = getEnv();
     this.apiKey = options?.apiKey ?? env.GEMINI_API_KEY;
     this.model = options?.model ?? env.GEMINI_MODEL;
     this.client = options?.client ?? null;
+    this.inlineRetryDelaysMs = options?.inlineRetryDelaysMs ?? [4000, 10000];
   }
 
   private getClient(): GoogleGenAI {
@@ -163,66 +199,106 @@ export class GoogleGeminiService implements GeminiCodeService {
     userPrompt: string
   ): Promise<unknown> {
     const ai = this.getClient();
-    const tried = new Set<string>();
-    const queue: string[] = [this.model];
-
+    const permanentlyUnavailable = new Set<string>();
+    const totalPasses = 1 + this.inlineRetryDelaysMs.length;
     let lastError: unknown;
+    let sawSaturation = false;
 
-    while (queue.length > 0) {
-      const candidateModel = queue.shift()!;
-      if (tried.has(candidateModel)) continue;
-      tried.add(candidateModel);
+    for (let pass = 0; pass < totalPasses; pass++) {
+      if (pass > 0) {
+        const delayMs = this.inlineRetryDelaysMs[pass - 1] ?? 5000;
+        logger.warn(
+          { pass, delayMs },
+          "All Gemini candidate models saturated; waiting before inline retry"
+        );
+        await sleep(delayMs);
+      }
 
-      try {
-        const response = await ai.models.generateContent({
-          model: candidateModel,
-          config: {
-            systemInstruction: SYSTEM_GUARDRAILS,
-            responseMimeType: "application/json",
-            temperature: 0.15,
-          },
-          contents: [
-            {
-              role: "user",
-              parts: [...buildImageParts(images), { text: userPrompt }],
+      const triedThisPass = new Set<string>();
+      const queue: string[] = [this.model, ...FALLBACK_GEMINI_MODELS].filter(
+        (m) => !permanentlyUnavailable.has(m)
+      );
+
+      while (queue.length > 0) {
+        const candidateModel = queue.shift()!;
+        if (triedThisPass.has(candidateModel) || permanentlyUnavailable.has(candidateModel)) {
+          continue;
+        }
+        triedThisPass.add(candidateModel);
+
+        try {
+          const response = await ai.models.generateContent({
+            model: candidateModel,
+            config: {
+              systemInstruction: SYSTEM_GUARDRAILS,
+              responseMimeType: "application/json",
+              temperature: 0.15,
             },
-          ],
-        });
+            contents: [
+              {
+                role: "user",
+                parts: [...buildImageParts(images), { text: userPrompt }],
+              },
+            ],
+          });
 
-        const text = response.text;
-        if (!text) {
-          throw new Error("Gemini returned an empty response");
-        }
+          const text = response.text;
+          if (!text) {
+            throw new Error("Gemini returned an empty response");
+          }
 
-        if (candidateModel !== this.model) {
-          logger.warn(
-            { previousModel: this.model, activeModel: candidateModel },
-            "Switched Gemini model automatically after 404/deprecation"
-          );
-          this.model = candidateModel;
-        }
+          if (candidateModel !== this.model && permanentlyUnavailable.has(this.model)) {
+            logger.warn(
+              { previousModel: this.model, activeModel: candidateModel },
+              "Switched default Gemini model automatically after 404/deprecation"
+            );
+            this.model = candidateModel;
+          } else if (candidateModel !== this.model) {
+            logger.info(
+              { primaryModel: this.model, usedFallbackModel: candidateModel },
+              "Completed request using fallback Gemini model during high demand"
+            );
+          }
 
-        return extractJsonObject(text);
-      } catch (err) {
-        lastError = err;
-        if (!isModelNotFoundError(err)) {
+          return extractJsonObject(text);
+        } catch (err) {
+          lastError = err;
+
+          if (isModelNotFoundError(err)) {
+            permanentlyUnavailable.add(candidateModel);
+            const suggested = extractSuggestedModelFromError(err);
+            if (suggested && !permanentlyUnavailable.has(suggested) && !triedThisPass.has(suggested)) {
+              queue.unshift(suggested);
+            }
+            logger.warn(
+              { failedModel: candidateModel, nextCandidates: queue },
+              "Configured Gemini model unavailable (404); attempting fallback model"
+            );
+            continue;
+          }
+
+          if (isSaturationError(err)) {
+            sawSaturation = true;
+            logger.warn(
+              { saturatedModel: candidateModel, remainingInPass: queue.length },
+              "Gemini model saturated (503/429); trying alternate model"
+            );
+            continue;
+          }
+
           throw err;
         }
-
-        const suggested = extractSuggestedModelFromError(err);
-        if (suggested && !tried.has(suggested)) {
-          queue.unshift(suggested);
-        }
-        for (const fallback of FALLBACK_GEMINI_MODELS) {
-          if (!tried.has(fallback)) {
-            queue.push(fallback);
-          }
-        }
-        logger.warn(
-          { failedModel: candidateModel, nextCandidates: queue },
-          "Configured Gemini model unavailable (404); attempting fallback model"
-        );
       }
+
+      if (!sawSaturation) {
+        break;
+      }
+    }
+
+    if (sawSaturation) {
+      throw new GeminiOverloadedError(
+        "Los modelos de Gemini están temporalmente saturados por alta demanda (503/429). Reintentando automáticamente."
+      );
     }
 
     throw lastError instanceof Error ? lastError : new Error(String(lastError));

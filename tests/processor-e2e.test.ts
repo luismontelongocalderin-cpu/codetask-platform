@@ -31,6 +31,7 @@ function createInMemoryHarness(initialJob: JobRecordForProcessing) {
         status: data.status,
         commitSha: data.commitSha ?? job.commitSha,
         retryCount: data.retryCount ?? job.retryCount,
+        analysisResult: data.analysisResult ?? job.analysisResult,
       };
     },
     async saveJobFiles(_jobId, files) {
@@ -440,5 +441,80 @@ describe("ExerciseJobProcessor full background lifecycle (mocked integrations)",
     expect(harness.sentNotifications.filter((n) => n.eventKey === "TELEGRAM_COMPLETED")).toHaveLength(
       1
     );
+  });
+
+  it("notifies Telegram ONCE on 503 saturation, reuses cached analysis, keeps retrying, and completes", async () => {
+    const harness = createInMemoryHarness(makeBaseJob("job-saturated"));
+    let analyzeCalls = 0;
+    let generateCalls = 0;
+
+    const gemini: GeminiCodeService = {
+      async analyzeExerciseImages(): Promise<ExerciseAnalysis> {
+        analyzeCalls++;
+        return {
+          legible: true,
+          needsReview: false,
+          detectedExercises: [
+            {
+              title: "Ejercicio 1",
+              statement: "Añadir alerta",
+              examples: [],
+              mandatoryRequirements: [],
+              optionalRequirements: [],
+              technicalConstraints: [],
+              ambiguousOrIllegibleParts: [],
+            },
+          ],
+          targetFiles: ["app.js"],
+          confidence: 0.95,
+          warnings: [],
+        };
+      },
+      async generateImplementation(): Promise<ImplementationPlan> {
+        generateCalls++;
+        if (generateCalls < 3) {
+          throw new Error("503 Service Unavailable: high demand");
+        }
+        return {
+          summary: "Completado tras saturación",
+          files: [{ path: "app.js", action: "modify", content: "console.log('ok');\n" }],
+          tests: [],
+          warnings: [],
+        };
+      },
+      async correctImplementation() {
+        throw new Error("Not needed");
+      },
+    };
+
+    const processor = new ExerciseJobProcessor({
+      persistence: harness.persistence,
+      storage: harness.storage,
+      gemini,
+      github: makeMockGitHub(),
+      telegram: harness.telegram,
+    });
+
+    // Attempt 1 & 2 hit 503 saturation -> stay QUEUED, notify TELEGRAM_SATURATED once, rethrow for BullMQ
+    await expect(
+      processor.process({ jobId: "job-saturated", attemptNumber: 1, maxAttempts: 25 })
+    ).rejects.toThrow("503");
+    expect(harness.getJob().status).toBe("QUEUED");
+
+    await expect(
+      processor.process({ jobId: "job-saturated", attemptNumber: 2, maxAttempts: 25 })
+    ).rejects.toThrow("503");
+    expect(harness.getJob().status).toBe("QUEUED");
+
+    // Attempt 3 succeeds!
+    await processor.process({ jobId: "job-saturated", attemptNumber: 3, maxAttempts: 25 });
+
+    expect(harness.getJob().status).toBe("COMPLETED");
+    // Analysis was cached from attempt 1 and NOT re-run on attempts 2 & 3!
+    expect(analyzeCalls).toBe(1);
+    expect(generateCalls).toBe(3);
+    // Exactly ONE Telegram saturation alert (never spams!) + ONE completed alert
+    expect(harness.sentNotifications.filter((n) => n.eventKey === "TELEGRAM_SATURATED")).toHaveLength(1);
+    expect(harness.sentNotifications.filter((n) => n.eventKey === "TELEGRAM_COMPLETED")).toHaveLength(1);
   });
 });

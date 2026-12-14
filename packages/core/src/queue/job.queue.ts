@@ -25,10 +25,9 @@ export function createRedisConnection(redisUrl: string = getEnv().REDIS_URL): Re
 }
 
 export const DEFAULT_JOB_OPTIONS: JobsOptions = {
-  attempts: 3,
+  attempts: 25,
   backoff: {
-    type: "exponential",
-    delay: 5000,
+    type: "codetask-capped",
   },
   removeOnComplete: {
     count: 500,
@@ -39,6 +38,12 @@ export const DEFAULT_JOB_OPTIONS: JobsOptions = {
     age: 30 * 24 * 3600,
   },
 };
+
+export function computeCappedBackoffMs(attemptsMade: number): number {
+  const baseMs = 15_000;
+  const maxMs = 3 * 60 * 1000; // cap at 3 minutes so prolonged Gemini spikes recover fast
+  return Math.min(Math.round(baseMs * Math.pow(1.5, Math.max(0, attemptsMade - 1))), maxMs);
+}
 
 export class BullMQJobQueue implements JobQueueProducer {
   private readonly connection: Redis;

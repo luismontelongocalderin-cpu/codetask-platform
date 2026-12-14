@@ -1,9 +1,18 @@
-import type { ExerciseAnalysis, ImplementationPlan, JobStatus } from "@codetask/shared";
+import {
+  ExerciseAnalysisSchema,
+  type ExerciseAnalysis,
+  type ImplementationPlan,
+  type JobStatus,
+} from "@codetask/shared";
 import { getEnv } from "../config/env.js";
 import { prisma } from "../db/prisma.js";
 import { ImplementationEngine, type IsolatedWorkspaceSession, type PreparedFileChange } from "../engine/implementation.engine.js";
 import { ValidationEngine } from "../engine/validation.engine.js";
-import type { GeminiCodeService, ImageInput } from "../gemini/gemini.service.js";
+import {
+  isSaturationError,
+  type GeminiCodeService,
+  type ImageInput,
+} from "../gemini/gemini.service.js";
 import { GitHubConflictError, type GitHubRepositoryService } from "../github/github.service.js";
 import { logger } from "../logger/index.js";
 import type { StorageProvider } from "../storage/storage.service.js";
@@ -15,6 +24,7 @@ export interface JobRecordForProcessing {
   status: JobStatus;
   retryCount: number;
   commitSha: string | null;
+  analysisResult?: ExerciseAnalysis | null;
   repositoryConfig: {
     owner: string;
     repo: string;
@@ -76,12 +86,17 @@ export class PrismaJobPersistenceAdapter implements JobPersistenceAdapter {
       },
     });
     if (!job) return null;
+    const parsedCachedAnalysis = job.analysisResult
+      ? ExerciseAnalysisSchema.safeParse(job.analysisResult)
+      : null;
+
     return {
       id: job.id,
       userId: job.userId,
       status: job.status as JobStatus,
       retryCount: job.retryCount,
       commitSha: job.commitSha,
+      analysisResult: parsedCachedAnalysis?.success ? parsedCachedAnalysis.data : null,
       repositoryConfig: {
         owner: job.repositoryConfig.owner,
         repo: job.repositoryConfig.repo,
@@ -294,24 +309,32 @@ export class ExerciseJobProcessor {
         techSummary: snapshot.techSummary,
       };
 
-      const analysis = await this.deps.gemini.analyzeExerciseImages(imageInputs, repoContext);
+      let analysis: ExerciseAnalysis;
+      let derivedTitle: string;
 
-      const derivedTitle =
-        analysis.detectedExercises[0]?.title?.slice(0, 100) || "Ejercicio detectado";
+      if (job.analysisResult && job.analysisResult.legible && job.analysisResult.detectedExercises.length > 0) {
+        analysis = job.analysisResult;
+        derivedTitle = analysis.detectedExercises[0]?.title?.slice(0, 100) || "Ejercicio detectado";
+        logger.info({ jobId: job.id, attemptNumber }, "Reusing cached exercise analysis on retry");
+      } else {
+        analysis = await this.deps.gemini.analyzeExerciseImages(imageInputs, repoContext);
+        derivedTitle =
+          analysis.detectedExercises[0]?.title?.slice(0, 100) || "Ejercicio detectado";
 
-      await this.deps.persistence.updateJobState(
-        job.id,
-        {
-          status: "ANALYZING",
-          title: derivedTitle,
-          baseCommitSha: snapshot.baseCommitSha,
-          analysisResult: analysis,
-        },
-        {
-          eventKey: `ANALYSIS_DONE_${attemptNumber}`,
-          message: `Análisis completado (${analysis.detectedExercises.length} ejercicio(s) detectado(s)).`,
-        }
-      );
+        await this.deps.persistence.updateJobState(
+          job.id,
+          {
+            status: "ANALYZING",
+            title: derivedTitle,
+            baseCommitSha: snapshot.baseCommitSha,
+            analysisResult: analysis,
+          },
+          {
+            eventKey: `ANALYSIS_DONE_${attemptNumber}`,
+            message: `Análisis completado (${analysis.detectedExercises.length} ejercicio(s) detectado(s)).`,
+          }
+        );
+      }
 
       if (!analysis.legible || analysis.needsReview || analysis.detectedExercises.length === 0) {
         const reason =
@@ -486,21 +509,38 @@ export class ExerciseJobProcessor {
       }
 
       const isFinalAttempt = attemptNumber >= maxAttempts;
+      const saturated = isSaturationError(err);
+
       if (isFinalAttempt) {
         await this.markTerminalFailure(job, "FAILED", errorMessage);
       } else {
+        const statusNotice = saturated
+          ? `Alta demanda en Gemini (reintento ${attemptNumber}/${maxAttempts}). Reintentando automáticamente hasta completar el ejercicio...`
+          : `Reintento ${attemptNumber}/${maxAttempts}: ${errorMessage}`;
+
         await this.deps.persistence.updateJobState(
           job.id,
           {
             status: "QUEUED",
             retryCount: attemptNumber,
-            errorMessage: `Reintento ${attemptNumber}/${maxAttempts}: ${errorMessage}`,
+            errorMessage: statusNotice,
           },
           {
             eventKey: `RETRY_${attemptNumber}`,
-            message: `Error transitorio (reintento ${attemptNumber}/${maxAttempts}): ${errorMessage}`,
+            message: statusNotice,
           }
         );
+
+        if (saturated) {
+          // Notify the user ONCE via Telegram that Gemini is busy and we are auto-retrying
+          await this.deps.telegram.notifyJobEventOnce({
+            jobId: job.id,
+            userId: job.userId,
+            eventKey: "TELEGRAM_SATURATED",
+            status: "QUEUED",
+            errorMessage: statusNotice,
+          });
+        }
       }
 
       if (!isFinalAttempt) {

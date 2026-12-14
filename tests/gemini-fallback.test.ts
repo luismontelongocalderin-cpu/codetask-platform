@@ -86,4 +86,63 @@ describe("GoogleGeminiService 404 model fallback", () => {
       "gemini-3.5-flash-lite",
     ]);
   });
+
+  it("switches to alternate fallback model immediately when primary returns 503 high demand", async () => {
+    const attemptedModels: string[] = [];
+
+    const mockClient = {
+      models: {
+        async generateContent(params: { model: string }) {
+          attemptedModels.push(params.model);
+          if (params.model === "gemini-3.5-flash-lite") {
+            throw new Error(
+              'got status: 503 Service Unavailable. {"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}'
+            );
+          }
+          return {
+            text: JSON.stringify({
+              legible: true,
+              needsReview: false,
+              detectedExercises: [
+                {
+                  title: "Ejercicio 1",
+                  statement: "Hacer algo",
+                  examples: [],
+                  mandatoryRequirements: [],
+                  optionalRequirements: [],
+                  technicalConstraints: [],
+                  ambiguousOrIllegibleParts: [],
+                },
+              ],
+              targetFiles: ["app.js"],
+              confidence: 0.9,
+              warnings: [],
+            }),
+          };
+        },
+      },
+    } as unknown as GoogleGenAI;
+
+    const service = new GoogleGeminiService({
+      apiKey: "test-key",
+      model: "gemini-3.5-flash-lite",
+      client: mockClient,
+      inlineRetryDelaysMs: [1],
+    });
+
+    const result = await service.analyzeExerciseImages(
+      [{ mimeType: "image/jpeg", data: Buffer.from([0xff, 0xd8, 0xff, 0xe0]), filename: "a.jpg" }],
+      {
+        owner: "luismontelongocalderin-cpu",
+        repo: "cosmo",
+        baseBranch: "main",
+        fileTree: ["app.js"],
+        relevantFiles: [],
+        techSummary: "JS",
+      }
+    );
+
+    expect(result.legible).toBe(true);
+    expect(attemptedModels).toEqual(["gemini-3.5-flash-lite", "gemini-3.5-flash"]);
+  });
 });
