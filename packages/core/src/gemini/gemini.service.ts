@@ -359,6 +359,8 @@ export class GoogleGeminiService implements GeminiCodeService {
       "2. For every modified file, return its COMPLETE final file content.",
       "3. Only touch repository exercise files (never touch apps/, packages/, docker/, .env, package.json, or paths outside the project root).",
       "4. Ensure HTML, CSS, JS, or TS code is syntactically valid and all file references match real files in the repository.",
+      "5. CRITICAL RULE FOR index.html ONLY: Every new exercise block/section you add or create inside index.html MUST be COMPLETELY wrapped inside an HTML comment (`<!-- ... -->`) so it is NOT visible on the page initially (matching the existing `<!-- EJERCICIO ... -->` commented-block convention in index.html). Never place nested `<!--` or `--` inside a commented-out HTML block.",
+      "6. CRITICAL RULE FOR ALL OTHER FILES (style.css, app.js, etc.): Do NOT comment out the new code in style.css, app.js, or any other file — keep all CSS and JS completely uncommented and active. In JavaScript (app.js), ALWAYS guard DOM element lookups with null checks (e.g. `if (el) { ... }`) so there are zero runtime errors while the HTML block is commented out in index.html, and it works immediately once the user uncomments the HTML block.",
       "",
       `Verified Exercise Analysis:\n${JSON.stringify(analysis, null, 2)}`,
       "",
@@ -400,6 +402,7 @@ export class GoogleGeminiService implements GeminiCodeService {
   ): Promise<ImplementationPlan> {
     const prompt = [
       "Your previous implementation failed automated validation. Fix ALL errors below while preserving every exercise requirement and unrelated existing code.",
+      "Keep all new exercise HTML blocks in index.html completely wrapped inside HTML comments (`<!-- ... -->`) with no nested `<!--`/`--`, while keeping style.css, app.js, and all other files completely UNCOMMENTED (with null-safe DOM guards in JS).",
       "",
       `Validation Errors:\n${validationErrors.map((e, i) => `${i + 1}. ${e}`).join("\n")}`,
       "",
