@@ -8,6 +8,7 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import { getEnv } from "../config/env.js";
+import { prisma } from "../db/prisma.js";
 import { logger } from "../logger/index.js";
 
 export interface StoredObjectResult {
@@ -135,6 +136,50 @@ export class LocalPrivateStorageProvider implements StorageProvider {
   }
 }
 
+/**
+ * Persistent private storage backed by PostgreSQL BYTEA.
+ * Used automatically when S3 (STORAGE_ENDPOINT) is not configured so images
+ * survive container restarts, deploys, and sleep/wake cycles on ephemeral hosts like Render.
+ */
+export class PostgresStorageProvider implements StorageProvider {
+  async putObject(key: string, body: Buffer, contentType: string): Promise<StoredObjectResult> {
+    const sha256 = crypto.createHash("sha256").update(body).digest("hex");
+    const bytes = Uint8Array.from(body);
+    await prisma.storedObject.upsert({
+      where: { key },
+      update: {
+        contentType,
+        data: bytes,
+        sha256,
+        sizeBytes: body.length,
+      },
+      create: {
+        key,
+        contentType,
+        data: bytes,
+        sha256,
+        sizeBytes: body.length,
+      },
+    });
+    return { key, sha256, sizeBytes: body.length };
+  }
+
+  async getObject(key: string): Promise<Buffer> {
+    const record = await prisma.storedObject.findUnique({
+      where: { key },
+      select: { data: true },
+    });
+    if (!record) {
+      throw new Error(`Stored object not found for key: ${key}`);
+    }
+    return Buffer.from(record.data);
+  }
+
+  async deleteObject(key: string): Promise<void> {
+    await prisma.storedObject.deleteMany({ where: { key } });
+  }
+}
+
 export function createStorageProvider(): StorageProvider {
   const env = getEnv();
   if (env.STORAGE_ENDPOINT && env.STORAGE_ACCESS_KEY && env.STORAGE_SECRET_KEY) {
@@ -149,9 +194,12 @@ export function createStorageProvider(): StorageProvider {
     });
   }
 
-  logger.warn(
-    { dir: env.LOCAL_STORAGE_DIR },
-    "STORAGE_ENDPOINT not configured; falling back to local private storage"
+  if (env.NODE_ENV === "test") {
+    return new LocalPrivateStorageProvider(env.LOCAL_STORAGE_DIR);
+  }
+
+  logger.info(
+    "STORAGE_ENDPOINT not configured; using persistent PostgreSQL private object storage"
   );
-  return new LocalPrivateStorageProvider(env.LOCAL_STORAGE_DIR);
+  return new PostgresStorageProvider();
 }

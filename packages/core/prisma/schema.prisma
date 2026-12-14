@@ -158,3 +158,12 @@ model JobEvent {
   @@unique([jobId, eventKey])
   @@index([jobId, createdAt])
 }
+
+model StoredObject {
+  key         String   @id
+  contentType String
+  data        Bytes
+  sha256      String
+  sizeBytes   Int
+  createdAt   DateTime @default(now())
+}

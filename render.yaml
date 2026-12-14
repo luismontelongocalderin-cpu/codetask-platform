@@ -32,6 +32,8 @@ services:
         value: info
       - key: ENABLE_EMBEDDED_WORKER
         value: "true"
+      - key: WORKER_CONCURRENCY
+        value: "1"
       - key: DATABASE_URL
         fromDatabase:
           name: codetask-db
