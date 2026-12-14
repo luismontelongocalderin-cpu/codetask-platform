@@ -57,6 +57,10 @@ services:
         value: main
       - key: GITHUB_COMMIT_MESSAGE
         value: cosmo
+      - key: GITHUB_COMMIT_AUTHOR_NAME
+        value: luismontelongocalderin
+      - key: GITHUB_COMMIT_AUTHOR_EMAIL
+        value: luismontelongocalderin@alumno.ieselrincon.es
       - key: GEMINI_MODEL
         value: gemini-3.5-flash-lite
       - key: JWT_SECRET

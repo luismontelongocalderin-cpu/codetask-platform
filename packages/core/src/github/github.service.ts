@@ -95,6 +95,8 @@ export class GitHubAppService implements GitHubRepositoryService {
   private readonly owner: string;
   private readonly repo: string;
   private readonly baseBranch: string;
+  private readonly authorName: string;
+  private readonly authorEmail: string;
   private readonly apiBase: string;
   private readonly fetchImpl: typeof fetch;
 
@@ -107,6 +109,8 @@ export class GitHubAppService implements GitHubRepositoryService {
     owner?: string;
     repo?: string;
     baseBranch?: string;
+    authorName?: string;
+    authorEmail?: string;
     apiBase?: string;
     fetchImpl?: typeof fetch;
   }) {
@@ -117,6 +121,8 @@ export class GitHubAppService implements GitHubRepositoryService {
     this.owner = options?.owner ?? env.GITHUB_OWNER;
     this.repo = options?.repo ?? env.GITHUB_REPO;
     this.baseBranch = options?.baseBranch ?? env.GITHUB_BASE_BRANCH;
+    this.authorName = options?.authorName ?? env.GITHUB_COMMIT_AUTHOR_NAME;
+    this.authorEmail = options?.authorEmail ?? env.GITHUB_COMMIT_AUTHOR_EMAIL;
     this.apiBase = (options?.apiBase ?? "https://api.github.com").replace(/\/$/, "");
     this.fetchImpl = options?.fetchImpl ?? fetch;
   }
@@ -409,6 +415,23 @@ export class GitHubAppService implements GitHubRepositoryService {
         };
       }
 
+      const commitTimestamp = new Date().toISOString();
+      const authorBlock =
+        this.authorName && this.authorEmail
+          ? {
+              author: {
+                name: this.authorName,
+                email: this.authorEmail,
+                date: commitTimestamp,
+              },
+              committer: {
+                name: this.authorName,
+                email: this.authorEmail,
+                date: commitTimestamp,
+              },
+            }
+          : {};
+
       const newCommit = await this.ghRequest<{ sha: string }>(
         "POST",
         `/repos/${owner}/${repo}/git/commits`,
@@ -416,6 +439,7 @@ export class GitHubAppService implements GitHubRepositoryService {
           message: fullCommitMessage,
           tree: newTree.data.sha,
           parents: [baseCommitSha],
+          ...authorBlock,
         }
       );
       commitSha = newCommit.data.sha;

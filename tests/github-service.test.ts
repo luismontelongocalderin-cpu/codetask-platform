@@ -115,7 +115,14 @@ describe("GitHubAppService (mocked API, zero real pushes)", () => {
     expect(result.mergedToBase).toBe(true);
     expect(result.alreadyPublished).toBe(false);
     const commitCall = calls.find((c) => c.method === "POST" && c.url.endsWith("/git/commits"));
-    expect((commitCall?.body as { message?: string })?.message).toBe("cosmo");
+    const commitBody = commitCall?.body as {
+      message?: string;
+      author?: { name: string; email: string };
+      committer?: { name: string; email: string };
+    };
+    expect(commitBody?.message).toBe("cosmo");
+    expect(commitBody?.author?.name).toBe("luismontelongocalderin");
+    expect(commitBody?.committer?.name).toBe("luismontelongocalderin");
     expect(calls.some((c) => c.method === "DELETE" && c.url.includes("codetask%2Fjob-job123"))).toBe(
       true
     );

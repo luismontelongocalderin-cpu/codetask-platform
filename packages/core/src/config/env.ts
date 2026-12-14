@@ -19,6 +19,11 @@ const EnvSchema = z.object({
   GITHUB_REPO: z.string().trim().min(1).default("cosmo"),
   GITHUB_BASE_BRANCH: z.string().trim().min(1).default("main"),
   GITHUB_COMMIT_MESSAGE: z.string().trim().min(1).default("cosmo"),
+  GITHUB_COMMIT_AUTHOR_NAME: z.string().trim().default("luismontelongocalderin"),
+  GITHUB_COMMIT_AUTHOR_EMAIL: z
+    .string()
+    .trim()
+    .default("luismontelongocalderin@alumno.ieselrincon.es"),
 
   TELEGRAM_BOT_TOKEN: z.string().trim().default(""),
   TELEGRAM_WEBHOOK_SECRET: z.string().trim().default(""),
