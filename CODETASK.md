@@ -36,7 +36,7 @@ Copia `.env.example` a `.env` y rellena estas credenciales reales:
 
 1. **Google Gemini API**
    - `GEMINI_API_KEY`: API key generada en Google AI Studio (exclusiva de backend/worker; nunca expuesta al frontend).
-   - `GEMINI_MODEL`: modelo configurable (por defecto `gemini-2.5-flash`).
+   - `GEMINI_MODEL`: modelo configurable (por defecto `gemini-3.5-flash-lite`, con fallback automático ante modelos retirados).
 2. **GitHub App (repositorio fijo `luismontelongocalderin-cpu/cosmo`)**
    - Crea una GitHub App con permisos mínimos:
      - **Contents**: Read and write

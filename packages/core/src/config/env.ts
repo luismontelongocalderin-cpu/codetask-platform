@@ -10,7 +10,7 @@ const EnvSchema = z.object({
   REDIS_URL: z.string().min(1).default("redis://localhost:6379"),
 
   GEMINI_API_KEY: z.string().trim().default(""),
-  GEMINI_MODEL: z.string().trim().min(1).default("gemini-2.5-flash"),
+  GEMINI_MODEL: z.string().trim().min(1).default("gemini-3.5-flash-lite"),
 
   GITHUB_APP_ID: z.string().trim().default(""),
   GITHUB_PRIVATE_KEY: z.string().trim().default(""),

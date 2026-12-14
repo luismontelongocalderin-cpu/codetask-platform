@@ -55,12 +55,45 @@ const SYSTEM_GUARDRAILS = [
   "Return ONLY valid JSON matching the exact requested schema without markdown fences or extraneous commentary.",
 ].join("\n");
 
+const FALLBACK_GEMINI_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.5-flash",
+  "gemini-flash-latest",
+] as const;
+
 function extractJsonObject(rawText: string): unknown {
   const trimmed = rawText.trim();
   // Strip optional ```json ... ``` wrapper if model ever adds one
   const fenceMatch = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
   const candidate = fenceMatch ? fenceMatch[1]!.trim() : trimmed;
-  return JSON.parse(candidate);
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    const firstBrace = candidate.indexOf("{");
+    const lastBrace = candidate.lastIndexOf("}");
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      return JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
+    }
+    throw new Error("Gemini did not return a valid JSON object");
+  }
+}
+
+export function isModelNotFoundError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  const status =
+    typeof err === "object" && err !== null && "status" in err
+      ? Number((err as { status?: unknown }).status)
+      : undefined;
+  return (
+    status === 404 ||
+    /\b404\b|NOT_FOUND|no longer available|not found for API version/i.test(msg)
+  );
+}
+
+export function extractSuggestedModelFromError(err: unknown): string | null {
+  const msg = err instanceof Error ? err.message : String(err);
+  const match = msg.match(/use\s+(?:models\/)?([a-z0-9][a-z0-9._-]+)/i);
+  return match?.[1] ?? null;
 }
 
 function buildImageParts(images: ImageInput[]) {
@@ -104,24 +137,24 @@ function assertSafePlanPaths(plan: ImplementationPlan): ImplementationPlan {
 
 export class GoogleGeminiService implements GeminiCodeService {
   private readonly apiKey: string;
-  private readonly model: string;
+  private model: string;
   private client: GoogleGenAI | null = null;
 
-  constructor(options?: { apiKey?: string; model?: string }) {
+  constructor(options?: { apiKey?: string; model?: string; client?: GoogleGenAI }) {
     const env = getEnv();
     this.apiKey = options?.apiKey ?? env.GEMINI_API_KEY;
     this.model = options?.model ?? env.GEMINI_MODEL;
+    this.client = options?.client ?? null;
   }
 
   private getClient(): GoogleGenAI {
+    if (this.client) return this.client;
     if (!this.apiKey) {
       throw new Error(
         "GEMINI_API_KEY is not configured in backend environment. Provide GEMINI_API_KEY in .env."
       );
     }
-    if (!this.client) {
-      this.client = new GoogleGenAI({ apiKey: this.apiKey });
-    }
+    this.client = new GoogleGenAI({ apiKey: this.apiKey });
     return this.client;
   }
 
@@ -130,27 +163,69 @@ export class GoogleGeminiService implements GeminiCodeService {
     userPrompt: string
   ): Promise<unknown> {
     const ai = this.getClient();
-    const response = await ai.models.generateContent({
-      model: this.model,
-      config: {
-        systemInstruction: SYSTEM_GUARDRAILS,
-        responseMimeType: "application/json",
-        temperature: 0.15,
-      },
-      contents: [
-        {
-          role: "user",
-          parts: [...buildImageParts(images), { text: userPrompt }],
-        },
-      ],
-    });
+    const tried = new Set<string>();
+    const queue: string[] = [this.model];
 
-    const text = response.text;
-    if (!text) {
-      throw new Error("Gemini returned an empty response");
+    let lastError: unknown;
+
+    while (queue.length > 0) {
+      const candidateModel = queue.shift()!;
+      if (tried.has(candidateModel)) continue;
+      tried.add(candidateModel);
+
+      try {
+        const response = await ai.models.generateContent({
+          model: candidateModel,
+          config: {
+            systemInstruction: SYSTEM_GUARDRAILS,
+            responseMimeType: "application/json",
+            temperature: 0.15,
+          },
+          contents: [
+            {
+              role: "user",
+              parts: [...buildImageParts(images), { text: userPrompt }],
+            },
+          ],
+        });
+
+        const text = response.text;
+        if (!text) {
+          throw new Error("Gemini returned an empty response");
+        }
+
+        if (candidateModel !== this.model) {
+          logger.warn(
+            { previousModel: this.model, activeModel: candidateModel },
+            "Switched Gemini model automatically after 404/deprecation"
+          );
+          this.model = candidateModel;
+        }
+
+        return extractJsonObject(text);
+      } catch (err) {
+        lastError = err;
+        if (!isModelNotFoundError(err)) {
+          throw err;
+        }
+
+        const suggested = extractSuggestedModelFromError(err);
+        if (suggested && !tried.has(suggested)) {
+          queue.unshift(suggested);
+        }
+        for (const fallback of FALLBACK_GEMINI_MODELS) {
+          if (!tried.has(fallback)) {
+            queue.push(fallback);
+          }
+        }
+        logger.warn(
+          { failedModel: candidateModel, nextCandidates: queue },
+          "Configured Gemini model unavailable (404); attempting fallback model"
+        );
+      }
     }
 
-    return extractJsonObject(text);
+    throw lastError instanceof Error ? lastError : new Error(String(lastError));
   }
 
   async analyzeExerciseImages(
