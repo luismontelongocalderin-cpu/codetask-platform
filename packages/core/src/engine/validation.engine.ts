@@ -311,6 +311,52 @@ export function validateHtmlFile(
   return { errors, warnings };
 }
 
+const TRUNCATION_PLACEHOLDER_PATTERNS = [
+  /\/\/\s*\.\.\.\s*(?:resto|rest|existing|código existente|existing code|keep|mantener)/i,
+  /\/\*\s*\.\.\.\s*(?:resto|rest|existing|código existente|existing code|keep|mantener)/i,
+  /<!--\s*\.\.\.\s*(?:resto|rest|existing|código existente|existing html|keep|mantener)/i,
+];
+
+function validateBasePreservation(change: PreparedFileChange): string[] {
+  if (change.action !== "modify" || !change.previousContent || change.content === undefined) {
+    return [];
+  }
+
+  const errors: string[] = [];
+  const prev = change.previousContent;
+  const next = change.content;
+
+  for (const pattern of TRUNCATION_PLACEHOLDER_PATTERNS) {
+    if (pattern.test(next)) {
+      errors.push(
+        `File ${change.path} contains a truncation placeholder comment instead of the complete base file content.`
+      );
+      break;
+    }
+  }
+
+  // Guard real base files (>= 500 chars) against accidental truncation or full overwrites
+  if (prev.length >= 500 && next.length < Math.floor(prev.length * 0.85)) {
+    errors.push(
+      `File ${change.path} lost existing base content (previous length ${prev.length} chars, new length ${next.length} chars). Return the COMPLETE existing base file plus the new exercise.`
+    );
+  }
+
+  if (change.path.toLowerCase() === "index.html") {
+    const prevLower = prev.toLowerCase();
+    const nextLower = next.toLowerCase();
+    for (const marker of ["<header", "<footer", "app.js"]) {
+      if (prevLower.includes(marker) && !nextLower.includes(marker)) {
+        errors.push(
+          `File index.html is missing existing base element '${marker}'. Preserve the complete base page and insert the new exercise before the footer.`
+        );
+      }
+    }
+  }
+
+  return errors;
+}
+
 export class ValidationEngine {
   /**
    * Runs comprehensive static & structural validation across all modified/created files
@@ -346,6 +392,9 @@ export class ValidationEngine {
       if (change.action === "delete") continue;
       const content = change.content ?? "";
       const ext = path.extname(change.path).toLowerCase();
+
+      checksRun.push(`base-preservation:${change.path}`);
+      errors.push(...validateBasePreservation(change));
 
       if (ext === ".js" || ext === ".mjs" || ext === ".cjs") {
         checksRun.push(`js-syntax:${change.path}`);

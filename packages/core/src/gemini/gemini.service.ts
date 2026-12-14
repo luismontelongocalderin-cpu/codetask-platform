@@ -139,7 +139,7 @@ function formatRepoContextForPrompt(repoContext: RepositoryContext): string {
   const filesSection = repoContext.relevantFiles
     .map(
       (file) =>
-        `--- FILE: ${file.path} ---\n${file.content.slice(0, 24000)}\n--- END FILE: ${file.path} ---`
+        `--- FILE: ${file.path} ---\n${file.content.slice(0, 120000)}\n--- END FILE: ${file.path} ---`
     )
     .join("\n\n");
 
@@ -355,8 +355,11 @@ export class GoogleGeminiService implements GeminiCodeService {
     const prompt = [
       "Implement the programming exercise(s) described in the photographs and verified analysis below.",
       "STRICT RULES:",
-      "1. Respect the existing repository structure, style, and working functionality. Do NOT remove unrelated sections or break existing features.",
-      "2. For every modified file, return its COMPLETE final file content.",
+      "1. ALWAYS START FROM THE COMPLETE CLEAN BASE OF THE REPOSITORY: You MUST preserve 100% of the existing base content of index.html, style.css, and app.js verbatim. NEVER delete, overwrite, simplify, summarize, or omit existing sections, styles, scripts, or previous exercises, and NEVER use placeholder comments like '... resto del código ...' or '... existing code ...'.",
+      "2. For every modified file (index.html, style.css, app.js), return its COMPLETE final file content containing the entire existing base PLUS the new exercise cleanly integrated in its proper place:",
+      "   - index.html: keep the entire base (header, hero, sections, existing exercises, footer, gallery script, app.js script) intact, and insert the new exercise section cleanly right before <!-- FOOTER -->.",
+      "   - style.css: keep all existing base CSS intact and append the new exercise styles cleanly at the end of style.css using scoped selectors so existing styles are never altered.",
+      "   - app.js: keep all existing base JS intact and append the new exercise logic cleanly at the end of app.js.",
       "3. Only touch repository exercise files (never touch apps/, packages/, docker/, .env, package.json, or paths outside the project root).",
       "4. Ensure HTML, CSS, JS, or TS code is syntactically valid and all file references match real files in the repository.",
       "5. CRITICAL RULE FOR index.html ONLY: Every new exercise block/section you add or create inside index.html MUST be COMPLETELY wrapped inside an HTML comment (`<!-- ... -->`) so it is NOT visible on the page initially (matching the existing `<!-- EJERCICIO ... -->` commented-block convention in index.html). Never place nested `<!--` or `--` inside a commented-out HTML block.",
@@ -401,8 +404,8 @@ export class GoogleGeminiService implements GeminiCodeService {
     validationErrors: string[]
   ): Promise<ImplementationPlan> {
     const prompt = [
-      "Your previous implementation failed automated validation. Fix ALL errors below while preserving every exercise requirement and unrelated existing code.",
-      "Keep all new exercise HTML blocks in index.html completely wrapped inside HTML comments (`<!-- ... -->`) with no nested `<!--`/`--`, while keeping style.css, app.js, and all other files completely UNCOMMENTED (with null-safe DOM guards in JS).",
+      "Your previous implementation failed automated validation. Fix ALL errors below while preserving 100% of the existing base of index.html, style.css, and app.js (NEVER truncate or use '... resto del código ...' placeholders).",
+      "Keep all new exercise HTML blocks in index.html completely wrapped inside HTML comments (`<!-- ... -->`) placed before <!-- FOOTER --> with no nested `<!--`/`--`, while keeping style.css, app.js, and all other files completely UNCOMMENTED (with null-safe DOM guards in JS).",
       "",
       `Validation Errors:\n${validationErrors.map((e, i) => `${i + 1}. ${e}`).join("\n")}`,
       "",

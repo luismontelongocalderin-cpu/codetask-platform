@@ -115,6 +115,52 @@ describe("ImplementationEngine & ValidationEngine", () => {
     }
   });
 
+  it("rejects truncated base files or placeholder comments when modifying existing index.html/style.css/app.js", async () => {
+    const baseHtml = `<!DOCTYPE html><html lang="es"><head><link rel="stylesheet" href="style.css"></head><body><header>Cosmos</header><main>${"<p>Contenido base del proyecto.</p>".repeat(25)}</main><footer>Pie</footer><script src="app.js"></script></body></html>`;
+    const baseCss = `body { background: #0c1222; color: #fff; }\n${".card { padding: 12px; }\n".repeat(30)}`;
+
+    const session = await implEngine.prepareAndApply({
+      jobId: "job-truncated-base",
+      existingFiles: new Map([
+        ["index.html", baseHtml],
+        ["style.css", baseCss],
+        ["app.js", "console.log('base');"],
+      ]),
+      plan: {
+        summary: "Bad truncated output",
+        files: [
+          {
+            path: "index.html",
+            action: "modify",
+            content: `<!DOCTYPE html><html><body><!-- ... resto del html existente ... --><div>Solo ejercicio</div></body></html>`,
+          },
+          {
+            path: "style.css",
+            action: "modify",
+            content: `.nuevo { color: blue; }`,
+          },
+        ],
+        tests: [],
+        warnings: [],
+      },
+    });
+
+    try {
+      const validation = await validationEngine.validate({
+        workspaceDir: session.workspaceDir,
+        changes: session.appliedChanges,
+        allFiles: session.allFiles,
+        repoTree: ["index.html", "style.css", "app.js"],
+      });
+
+      expect(validation.valid).toBe(false);
+      expect(validation.errors.some((e) => e.includes("truncation placeholder"))).toBe(true);
+      expect(validation.errors.some((e) => e.includes("lost existing base content"))).toBe(true);
+    } finally {
+      await session.cleanup();
+    }
+  });
+
   it("rejects Gemini plans attempting path traversal outside project root", async () => {
     await expect(
       implEngine.prepareAndApply({
